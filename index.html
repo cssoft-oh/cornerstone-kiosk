@@ -7,16 +7,18 @@
   <meta name="mobile-web-app-capable" content="yes"/>
   <title>Cornerstone Kiosk — Arresting Officer Intake</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%230f2b46'%3E%3Cpath d='M12 2L3 7v6c0 5 4 8 9 9 5-1 9-4 9-9V7l-9-5z'/%3E%3C/svg%3E"/>
-  <!-- Match the rest of the Cornerstone suite: Source Sans 3 for UI copy,
-       JetBrains Mono for numbers/codes. Preconnect + display=swap so the
-       kiosk still renders instantly if the font takes a moment. -->
-  <link rel="preconnect" href="https://fonts.googleapis.com"/>
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
-  <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+  <link rel="preload" href="fonts/montserrat-latin-variable.woff2" as="font" type="font/woff2" crossorigin/>
   <link rel="stylesheet" href="styles.css"/>
 </head>
 <body>
   <div id="lock" class="lock-screen">
+    <div class="lock-layout">
+    <section class="lock-context" aria-labelledby="arrival-heading">
+      <img src="cornerstone.svg" alt="Cornerstone" class="context-logo"/>
+      <h1 id="arrival-heading">Prepare an arrival for booking.</h1>
+      <p>Record the person, arresting officer and charges, then send the arrival to Jail for booking staff to complete.</p>
+      <ol><li>Enter inmate information</li><li>Record arrest and officer details</li><li>Add charges and relevant notes</li><li>Review and send to booking</li></ol>
+    </section>
     <div class="lock-card">
       <div class="lock-brand">
         <div class="lock-shield">
@@ -29,31 +31,28 @@
           <div class="lock-sub">Arresting Officer Intake</div>
         </div>
       </div>
-      <div class="lock-hint">This kiosk queues an inmate for booking. Sign in with the shared kiosk password — the username is any identifier you want captured on the audit trail (name, badge, or unit).</div>
-      <div class="lock-demo" style="background:rgba(15,43,70,.06);border:1px dashed rgba(15,43,70,.35);border-radius:6px;padding:10px 12px;margin:0 0 14px;font-size:12.5px;color:#0f2b46;line-height:1.5">
-        <div style="font-weight:700;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px;color:#334155">Demo credentials</div>
-        User: any name (e.g. <strong>arrest</strong>) &middot; Password: <strong>Welcome1!</strong>
-      </div>
+      <div class="lock-hint">Enter your name, badge or unit and the shared station password provided by booking staff.</div>
       <form id="loginForm" autocomplete="off" onsubmit="return kioskLogin(event)">
         <div class="fg">
-          <label>User</label>
+          <label for="user">Name, badge or unit</label>
           <input id="user" type="text" autocomplete="off" placeholder="Enter username" required/>
         </div>
         <div class="fg">
-          <label>Password</label>
-          <input id="pw" type="password" autocomplete="new-password" placeholder="Enter password" required/>
+          <label for="pw">Shared station password</label>
+          <input id="pw" type="password" autocomplete="off" name="station-access-code" placeholder="Enter station password" required/>
         </div>
-        <div id="loginErr" class="err" style="display:none"></div>
+        <div id="loginErr" class="err" role="alert" style="display:none"></div>
         <button type="submit" class="btn btn-primary btn-big">Unlock Kiosk</button>
       </form>
       <div class="lock-footer">© 2026 Cornerstone Technology Systems, LLC</div>
+    </div>
     </div>
   </div>
 
   <div id="app" class="app-screen" style="display:none">
     <header class="app-header">
       <div class="hdr-brand">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <img src="cornerstone.svg" alt="Cornerstone" class="header-logo"/>
         <div>
           <div class="hdr-title">Cornerstone Kiosk</div>
           <div class="hdr-sub">Arresting Officer Intake</div>
@@ -67,11 +66,11 @@
 
     <div class="app-body">
       <div class="wizard-wrap">
-        <div class="progress" id="progress">
-          <div class="progress-step" data-step="0"><span class="pn">1</span><span class="pl">Inmate</span></div>
-          <div class="progress-step" data-step="1"><span class="pn">2</span><span class="pl">Arresting Officer</span></div>
-          <div class="progress-step" data-step="2"><span class="pn">3</span><span class="pl">Charges</span></div>
-          <div class="progress-step" data-step="3"><span class="pn">4</span><span class="pl">Review &amp; Submit</span></div>
+        <div class="progress" id="progress" role="list" aria-label="Arrival progress">
+          <div class="progress-step" role="listitem" data-step="0"><span class="pn">1</span><span class="pl">Inmate</span></div>
+          <div class="progress-step" role="listitem" data-step="1"><span class="pn">2</span><span class="pl">Arresting Officer</span></div>
+          <div class="progress-step" role="listitem" data-step="2"><span class="pn">3</span><span class="pl">Charges</span></div>
+          <div class="progress-step" role="listitem" data-step="3"><span class="pn">4</span><span class="pl">Review &amp; Submit</span></div>
         </div>
 
         <div id="wizStep0" class="step-panel">
@@ -79,23 +78,23 @@
           <p class="step-help">Type what you have. Booking will complete the record when they take the person in.</p>
           <div class="grid-2">
             <div class="fg">
-              <label>Last name *</label>
+              <label for="last">Last name *</label>
               <input id="last" type="text" autocomplete="off" placeholder="LAST"/>
             </div>
             <div class="fg">
-              <label>First name *</label>
+              <label for="first">First name *</label>
               <input id="first" type="text" autocomplete="off" placeholder="First"/>
             </div>
             <div class="fg">
-              <label>Middle</label>
+              <label for="middle">Middle</label>
               <input id="middle" type="text" autocomplete="off" placeholder="Middle (optional)"/>
             </div>
             <div class="fg">
-              <label>Date of birth *</label>
+              <label for="dob">Date of birth *</label>
               <input id="dob" type="date"/>
             </div>
             <div class="fg">
-              <label>Sex *</label>
+              <label for="sex">Sex *</label>
               <select id="sex" required>
                 <option value="">— Select —</option>
                 <option>M</option>
@@ -104,13 +103,13 @@
               </select>
             </div>
             <div class="fg">
-              <label>SSN <span id="ssnLabelTag" style="font-weight:400;color:var(--slate);font-size:11px">*</span></label>
+              <label for="ssn">SSN <span id="ssnLabelTag" style="font-weight:400;color:var(--slate);font-size:12px">*</span></label>
               <input id="ssn" type="text" inputmode="numeric" autocomplete="off" placeholder="XXX-XX-XXXX" maxlength="11" oninput="onSsnInput(event)" onblur="validateSsn()"/>
               <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--slate);cursor:pointer;font-weight:500">
                 <input id="noSsn" type="checkbox" onchange="onNoSsnToggle(event)" style="margin:0;width:16px;height:16px;cursor:pointer"/>
                 No SSN available
               </label>
-              <div id="ssnHint" style="font-size:11px;color:var(--slate);margin-top:4px">Full 9-digit SSN — auto-formats as you type. Used to cross-reference prior bookings.</div>
+              <div id="ssnHint" style="font-size:12px;color:var(--slate);margin-top:4px">Full 9-digit SSN — auto-formats as you type. Used to cross-reference prior bookings.</div>
             </div>
           </div>
           <div class="step-nav">
@@ -124,19 +123,19 @@
           <p class="step-help">Who is bringing this person in.</p>
           <div class="grid-2">
             <div class="fg fg-full">
-              <label>Arresting agency *</label>
+              <label for="agency">Arresting agency *</label>
               <input id="agency" type="text" autocomplete="off" placeholder="e.g. Bellefontaine PD, Logan County Sheriff's Office"/>
             </div>
             <div class="fg">
-              <label>Officer last name *</label>
+              <label for="officerLast">Officer last name *</label>
               <input id="officerLast" type="text" autocomplete="off" placeholder="LAST"/>
             </div>
             <div class="fg">
-              <label>Officer first name *</label>
+              <label for="officerFirst">Officer first name *</label>
               <input id="officerFirst" type="text" autocomplete="off" placeholder="First"/>
             </div>
             <div class="fg">
-              <label>Badge number *</label>
+              <label for="badge">Badge number *</label>
               <input id="badge" type="text" autocomplete="off" placeholder="e.g. 4412"/>
             </div>
             <div class="fg">
@@ -145,12 +144,12 @@
                 <input id="arrestTime" type="datetime-local" style="flex:1;min-width:0"/>
                 <button type="button" class="btn btn-ghost" onclick="setArrestNow()" style="padding:0 14px;font-size:12px;white-space:nowrap;font-weight:600" title="Fill with today's date + right now">Now</button>
               </div>
-              <div style="font-size:11px;color:var(--slate);margin-top:4px">Pick a date &amp; time, or tap <b>Now</b> to fill in this moment.</div>
+              <div style="font-size:12px;color:var(--slate);margin-top:4px">Pick a date &amp; time, or tap <b>Now</b> to fill in this moment.</div>
             </div>
             <div class="fg fg-full">
-              <label>Arrest location *</label>
+              <label for="arrestLoc">Arrest location *</label>
               <input id="arrestLoc" type="text" autocomplete="off" placeholder="Start typing an address — Google Places auto-completes"/>
-              <div id="arrestLocHint" style="font-size:11px;color:var(--slate);margin-top:4px">Required. Type or pick from suggestions.</div>
+              <div id="arrestLocHint" style="font-size:12px;color:var(--slate);margin-top:4px">Required. Type or pick from suggestions.</div>
               <input type="hidden" id="arrestLocDetails"/>
             </div>
           </div>
@@ -164,13 +163,13 @@
           <h1>Charges</h1>
           <p class="step-help">Type any part of a code (e.g. <code>2903</code>) or description (e.g. <code>assault</code>) to search. Tap a match to add it. You can add as many as you need.</p>
           <div class="fg fg-full">
-            <label>Search ORC / statute library</label>
+            <label for="chargeSearch">Search ORC / statute library</label>
             <input id="chargeSearch" type="text" autocomplete="off" placeholder="Start typing…" oninput="onChargeSearch()"/>
             <div id="chargeResults" class="charge-results"></div>
           </div>
           <div id="chargeList" class="charge-list"></div>
           <div class="fg fg-full" style="margin-top:14px">
-            <label>Additional notes for booking</label>
+            <label for="notes">Additional notes for booking</label>
             <textarea id="notes" rows="3" autocomplete="off" placeholder="Anything the booking officer should know (behavioral, medical, victim info, contraband, etc.)"></textarea>
           </div>
           <div class="step-nav">
@@ -191,7 +190,7 @@
         </div>
 
         <div id="wizDone" class="step-panel" style="display:none">
-          <div class="done-mark">✓</div>
+          <div class="done-mark"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 12 4 4 10-10"/></svg></div>
           <h1>Submitted to booking</h1>
           <p class="step-help" id="doneMsg">The booking officer has been notified. Pick <b>Start another</b> to submit another arrival, or <b>Lock kiosk</b> to hand it back to the lock screen.</p>
           <div class="step-nav">
