@@ -37,7 +37,8 @@ const POST_SUBMIT_LOCK_MS = 90 * 1000;
 // State
 let wiz = { step: 0, charges: [] };
 let chargeLibrary = null;
-let chargeLibraryLoading = false;
+let chargeLibraryLoading = null;
+let chargeLibraryChecked=0,chargeLibraryError='',chargeSearchSequence=0,chargeSearchResults=[];
 let idleTimer = null;
 let postSubmitTimer = null;
 
@@ -193,35 +194,27 @@ function wizPrev() {
 
 // ─── Charges — autocomplete from Jail's public charge library ────────────────
 async function loadChargeLibrary() {
-  if (chargeLibrary || chargeLibraryLoading) return;
-  chargeLibraryLoading = true;
-  try {
-    const res = await fetch(JAIL_API_BASE + '/public/charge-library', { headers: { 'Accept': 'application/json' } });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data)) chargeLibrary = data;
-    }
-  } catch (_) { /* offline — fall back below */ }
-  chargeLibraryLoading = false;
-  if (!chargeLibrary) chargeLibrary = _fallbackChargeLibrary();
+  if(chargeLibraryLoading)return chargeLibraryLoading;
+  if(chargeLibraryChecked&&Date.now()-chargeLibraryChecked<5000)return;
+  chargeLibraryLoading=(async()=>{
+    try{
+      const res=await fetch(JAIL_API_BASE+'/public/charge-library?meta=1',{cache:'no-store',headers:{Accept:'application/json'}});
+      if(!res.ok)throw Error('Charge codes are unavailable. Retry when the connection is restored.');
+      const data=await res.json();if(!data||!Array.isArray(data.rows))throw Error('Charge catalog needs a server update.');
+      chargeLibrary=data.rows.filter(r=>!r.disabled);chargeLibraryChecked=Date.now();
+      chargeLibraryError=!data.state?'Ask the booking officer to select the agency state in Facility Settings.':!chargeLibrary.length?'No charge codes are configured for '+data.state+'. Ask the booking officer to update the catalog.':'';
+    }catch(e){chargeLibrary=[];chargeLibraryError=e.message;chargeLibraryChecked=0;}
+  })();try{await chargeLibraryLoading;}finally{chargeLibraryLoading=null;}
 }
-function _fallbackChargeLibrary() {
-  return [
-    { code: 'ORC 2903.02', desc: 'Murder', cls: 'F1' },
-    { code: 'ORC 2903.11', desc: 'Felonious Assault', cls: 'F2' },
-    { code: 'ORC 2903.13', desc: 'Assault', cls: 'M1' },
-    { code: 'ORC 2911.01', desc: 'Aggravated Robbery', cls: 'F1' },
-    { code: 'ORC 2911.02', desc: 'Robbery', cls: 'F2' },
-    { code: 'ORC 2913.02', desc: 'Theft', cls: 'F5' },
-    { code: 'ORC 2919.25', desc: 'Domestic Violence', cls: 'M1' },
-    { code: 'ORC 2925.03', desc: 'Trafficking in Drugs', cls: 'F1' },
-    { code: 'ORC 2925.11', desc: 'Drug Possession', cls: 'M1' },
-    { code: 'ORC 4511.19', desc: 'OVI / DUI', cls: 'M1' },
-    { code: 'ORC 2921.31', desc: 'Obstructing Official Business', cls: 'M2' },
-    { code: 'ORC 2923.13', desc: 'Weapons Under Disability', cls: 'F3' },
-  ];
+async function onChargeSearch() {
+  const sequence=++chargeSearchSequence;
+  const input=document.getElementById('chargeSearch'),results=document.getElementById('chargeResults');
+  if(!input.value.trim()||input.value.trim().length<2){results.classList.remove('show');results.innerHTML='';return;}
+  await loadChargeLibrary();if(sequence!==chargeSearchSequence||document.getElementById('chargeSearch')!==input)return;
+  if(chargeLibraryError){results.classList.add('show');results.textContent=chargeLibraryError;return;}
+  onChargeSearchReady();
 }
-function onChargeSearch() {
+function onChargeSearchReady() {
   const q = (document.getElementById('chargeSearch').value || '').trim().toLowerCase();
   const results = document.getElementById('chargeResults');
   if (!q || q.length < 2) { results.classList.remove('show'); results.innerHTML = ''; return; }
@@ -237,14 +230,16 @@ function onChargeSearch() {
     return;
   }
   results.classList.add('show');
-  results.innerHTML = hits.map(h => (
-    '<div class="charge-result" onclick="pickCharge(\'' + escAttr(h.code) + '\')">' +
+  chargeSearchResults=hits;
+  results.innerHTML = hits.map((h,index) => (
+    '<div class="charge-result" onclick="pickChargeResult(' + index + ')">' +
       '<div class="cr-code">' + escHtml(h.code) + '</div>' +
       '<div class="cr-desc">' + escHtml(h.desc) + '</div>' +
       (h.cls ? '<div class="cr-cls">' + escHtml(h.cls) + '</div>' : '') +
     '</div>'
   )).join('');
 }
+function pickChargeResult(index){const row=chargeSearchResults[index];if(row)pickCharge(row.code);}
 function pickCharge(code) {
   const c = (chargeLibrary || []).find(x => x.code === code);
   if (!c) return;
