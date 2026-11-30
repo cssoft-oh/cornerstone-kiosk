@@ -127,10 +127,14 @@ function resetWizard() {
   if (hint) hint.textContent = 'Required. Type or pick from suggestions.';
   const ssn = document.getElementById('ssn');
   if (ssn) ssn.style.borderColor = '';
+  const noSsn = document.getElementById('noSsn');
+  if (noSsn) { noSsn.checked = false; onNoSsnToggle({ target: noSsn }); }
   renderChargeList();
   showStep(0);
   const errEl = document.getElementById('submitErr');
   if (errEl) errEl.style.display = 'none';
+  const submit = document.getElementById('submitBtn');
+  if (submit) { submit.disabled = false; submit.textContent = 'Submit to Booking'; }
 }
 
 function showStep(n) {
@@ -348,22 +352,36 @@ function renderReview() {
   )).join('');
 }
 
+function kioskSubmissionId() {
+  if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+  if (!window.crypto || !window.crypto.getRandomValues) throw new Error('This browser cannot prepare a safe arrival reference. Use a current browser.');
+  const bytes = new Uint8Array(16); window.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return hex.slice(0,8) + '-' + hex.slice(8,12) + '-' + hex.slice(12,16) + '-' + hex.slice(16,20) + '-' + hex.slice(20);
+}
+
 // ─── Submit ──────────────────────────────────────────────────────────────────
 async function submitIntake() {
   const submitBtn = document.getElementById('submitBtn');
   const errEl = document.getElementById('submitErr');
+  if (submitBtn.disabled) return;
+  const submissionWizard = wiz;
   errEl.style.display = 'none';
   const payload = readForm();
   payload.source = 'kiosk';
   payload.origin = window.location.hostname;
   payload.submittedAt = new Date().toISOString();
-  // Signed-in kiosk user carries onto the arrival for the audit trail.
-  // Booking sees who was standing at the terminal when the row was
-  // submitted, separately from the arresting officer named on the form.
+  // Retain the entered station/operator label separately from the arresting
+  // officer on the form. Shared station access does not verify this identity.
   try { if (window._kioskSessionUser) payload.kioskSessionUser = window._kioskSessionUser; } catch(_){}
   submitBtn.disabled = true;
   submitBtn.textContent = 'Submitting…';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
   try {
+    if (!submissionWizard.submissionId) submissionWizard.submissionId = kioskSubmissionId();
+    payload.submissionId = submissionWizard.submissionId;
     // Content-Type is text/plain (not application/json) so the browser
     // treats this as a "simple" CORS request and skips the preflight —
     // Azure SWA's edge intercepts OPTIONS before our Function can respond
@@ -373,39 +391,34 @@ async function submitIntake() {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
       body: JSON.stringify(payload),
+      signal: controller.signal,
     });
     if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      throw new Error('Server ' + res.status + (t ? ' — ' + t.slice(0, 200) : ''));
+      if (res.status === 409) throw new Error('This arrival is already in Jail with different details. Ask booking staff to check it before sending another arrival.');
+      throw new Error('Booking could not accept this arrival (HTTP ' + res.status + '). Review the details and retry.');
     }
-    const body = await res.json().catch(() => ({}));
+    const body = await res.json();
+    if (wiz !== submissionWizard || document.getElementById('app').style.display === 'none') return;
+    if (!body || body.id !== 'K' + payload.submissionId.toLowerCase())
+      throw new Error('Jail did not return the matching arrival receipt. Check with booking staff before starting another arrival.');
     showStep(-1);
     const msg = document.getElementById('doneMsg');
-    if (msg) msg.textContent = 'Queued for booking' + (body && body.id ? ' (ref ' + body.id + ')' : '') + '. This kiosk will lock in 90 seconds — you can also press Lock now.';
+    if (msg) msg.textContent = (body.replayed ? 'Already received for booking' : 'Queued for booking') + ' (ref ' + body.id + ')'  + '. This kiosk will lock in 90 seconds — you can also press Lock now.';
     clearTimeout(postSubmitTimer);
     postSubmitTimer = setTimeout(kioskLogout, POST_SUBMIT_LOCK_MS);
   } catch (e) {
-    // Distinguish a real server rejection (Error thrown with a Server-N
-    // message) from a browser-side network / CORS TypeError. The latter
-    // ("Failed to fetch") almost always means the POST did reach the
-    // server and the DB write succeeded, but the response never made it
-    // back through the SWA edge — the arrival is still queued and the
-    // booking officer will see it within seconds. Show a soft note
-    // instead of a red failure and advance to the done screen.
-    const isNetworkOnly = (e && e.name === 'TypeError') || /failed to fetch|networkerror|load failed/i.test(String(e && e.message || ''));
-    if (isNetworkOnly) {
-      showStep(-1);
-      const msg = document.getElementById('doneMsg');
-      if (msg) msg.textContent = 'Submitted. (The confirmation from the server did not come back, but the booking officer will see this arrival within a few seconds.) This kiosk will lock in 90 seconds — you can also press Lock now.';
-      clearTimeout(postSubmitTimer);
-      postSubmitTimer = setTimeout(kioskLogout, POST_SUBMIT_LOCK_MS);
-    } else {
-      errEl.textContent = 'Submit failed: ' + (e.message || 'network error') + '. Your data is still on-screen — press Submit again to retry.';
-      errEl.style.display = 'block';
-    }
+    if (wiz !== submissionWizard || document.getElementById('app').style.display === 'none') return;
+    const uncertain = e && (e.name === 'TypeError' || e.name === 'AbortError' || e.name === 'SyntaxError');
+    errEl.textContent = uncertain
+      ? 'No receipt came back from Jail. Your entries are still on screen. Check with booking staff, or retry using the same arrival reference.'
+      : (e.message || 'Booking could not confirm this arrival.') + ' Your entries are still on screen.';
+    errEl.style.display = 'block';
   } finally {
-    submitBtn.disabled = false;
-    submitBtn.textContent = 'Submit to Booking';
+    clearTimeout(timeout);
+    if (wiz === submissionWizard) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit to Booking';
+    }
   }
 }
 
