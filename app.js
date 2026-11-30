@@ -372,9 +372,8 @@ async function submitIntake() {
   payload.source = 'kiosk';
   payload.origin = window.location.hostname;
   payload.submittedAt = new Date().toISOString();
-  // Signed-in kiosk user carries onto the arrival for the audit trail.
-  // Booking sees who was standing at the terminal when the row was
-  // submitted, separately from the arresting officer named on the form.
+  // Retain the entered station/operator label separately from the arresting
+  // officer on the form. Shared station access does not verify this identity.
   try { if (window._kioskSessionUser) payload.kioskSessionUser = window._kioskSessionUser; } catch(_){}
   submitBtn.disabled = true;
   submitBtn.textContent = 'Submitting…';
