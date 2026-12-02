@@ -8,7 +8,7 @@ Hosted at **kiosk.cornerstonetech.online**.
 
 The kiosk lives at the sally-port / booking-desk lobby. When an arresting officer walks in with a subject, they:
 
-1. Unlock the kiosk with the shared credential (`arrest` / `Welcome1!`).
+1. Unlock the kiosk with its agency-managed shared station password and enter a name/badge label. This label is self-reported; Jail staff verify booking.
 2. Walk through a 4-step wizard:
    - **Inmate** — last / first / middle / DOB / sex / SSN
    - **Arresting officer** — agency / officer / badge / arrest time / location
@@ -32,25 +32,17 @@ cornerstone-kiosk/
 
 ## Configuration
 
-Kiosk config is baked into `app.js` as constants:
+Jail administrators manage the shared station password, enabled status and session length under **Facility Settings → Kiosk station access**. Passwords are salted/hashed on Jail's server and are not shipped in this repository. Rotating the password, changing session length or disabling access ends existing station sessions.
 
-```
-KIOSK_USER      = 'arrest'
-KIOSK_PASS      = 'Welcome1!'
-JAIL_API_BASE   = 'https://jail.cornerstonetech.online/api'
-IDLE_LOCK_MS    = 5 * 60 * 1000
-POST_SUBMIT_LOCK_MS = 90 * 1000
-```
+The client uses `window.CSKioskConfig.apiBase` when provided, otherwise the demo Jail API. The station token stays in memory, never in a URL or persistent browser storage. Idle lock is five minutes; post-submit lock is 90 seconds.
 
-These are intentionally in-source — the kiosk is a public terminal, real auth is enforced downstream at the booking-officer accept step. Rotate the shared credential by editing `KIOSK_USER` / `KIOSK_PASS` and re-deploying.
+## State charge catalog and submission
 
-## Charge library
+Unlock, catalog access and logout use `POST /api/public/kiosk-session`. The selected-state catalog reuses its revision to avoid repeatedly downloading unchanged rows. There is no hard-coded substitute catalog: unavailable configuration is visible and staff can retry.
 
-The kiosk fetches `GET https://jail.cornerstonetech.online/api/public/charge-library` on unlock. That endpoint returns `[{ code, desc, cls }, ...]`. If the fetch fails (offline / DNS), a small built-in fallback list keeps the kiosk usable so intake is never blocked.
+Each arrival POST to `/api/public/kiosk-arrests` carries the server-validated station token and stable submission ID. Server provenance overrides any forged operator label. A duplicate retry cannot overwrite changed data. Expired sessions retain the held arrival while the same operator unlocks again, or they can explicitly discard it. Staff reads/claim/complete remain protected by real Jail permissions.
 
-## Cross-origin submit
-
-Jail's `/api/public/kiosk-arrests` and `/api/public/charge-library` endpoints set CORS headers that allow `https://kiosk.cornerstonetech.online` (plus dev localhost). All other cross-origin requests to Jail's `/api/*` remain same-origin only.
+CORS permits the deployed Kiosk and configured localhost origins. Server password checks, expiry, revocation, rate limits and audit records are implemented in Cornerstone Jail; the Kiosk repository remains a static client.
 
 ## Provisioning
 
@@ -104,4 +96,4 @@ npx serve . -l 8090
 # → http://localhost:8090
 ```
 
-Charges will auto-populate from the fallback library if you're not on the same domain as Jail. Submit will fail cleanly with a CORS message pointing at the missing Jail endpoint.
+Use a configured development origin and a station password managed in Jail. Run `node --check app.js` and `node --test tests/*.test.mjs` before deployment. Tests use synthetic credentials only. Never commit a station password.

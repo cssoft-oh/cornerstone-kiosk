@@ -1,0 +1,9 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const source=fs.readFileSync(new URL('../app.js',import.meta.url),'utf8'),start=source.indexOf('async function loadChargeLibrary()'),end=source.indexOf('async function onChargeSearch()',start),code=source.slice(start,end);
+test('unchanged catalog revisions do not download rows again, and an empty cache never claims it has a catalog',async()=>{
+ let clock=10000;const requests=[],context={stationToken:'station-a',chargeLibrary:null,chargeLibraryLoading:null,chargeLibraryChecked:0,chargeLibraryError:'',chargeCatalogState:'',chargeCatalogRevision:null,Date:{now:()=>clock},stationRequest:async(action,fields)=>{requests.push(fields);return fields.revision?{state:'MI',catalogs:{MI:{revision:'v1'}},unchanged:true}:{state:'MI',catalogs:{MI:{revision:'v1'}},rows:[{code:'SYNTHETIC',disabled:false}]};}};
+ vm.runInNewContext(code,context);await context.loadChargeLibrary();clock+=6000;await context.loadChargeLibrary();assert.equal(context.chargeLibrary.length,1);assert.equal(requests[1].revision,'v1');context.chargeLibrary=null;clock+=6000;await context.loadChargeLibrary();assert.equal(requests[2].revision,null);assert.equal(context.chargeLibrary.length,1);
+});
+test('late catalog responses cannot populate a new station session',async()=>{
+ let finish;const context={stationToken:'old-station',chargeLibrary:null,chargeLibraryLoading:null,chargeLibraryChecked:0,chargeLibraryError:'',chargeCatalogState:'',chargeCatalogRevision:null,Date:{now:()=>10000},stationRequest:()=>new Promise(resolve=>{finish=resolve;})};vm.runInNewContext(code,context);const pending=context.loadChargeLibrary();context.stationToken='new-station';finish({state:'MI',catalogs:{MI:{revision:'v1'}},rows:[{code:'SYNTHETIC'}]});await pending;assert.equal(context.chargeLibrary,null);assert.equal(context.chargeCatalogRevision,null);
+});

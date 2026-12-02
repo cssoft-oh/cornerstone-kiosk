@@ -1,36 +1,8 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// Cornerstone Kiosk — arresting officer intake app
-// ─────────────────────────────────────────────────────────────────────────────
-// Kiosk hosted at kiosk.cornerstonetech.online. Officer signs in with a shared
-// credential (default: arrest / Welcome1!), fills a 4-step wizard, and submits.
-// The submission POSTs to Jail's public /api/public/kiosk-arrests endpoint,
-// where it queues under "Pending Completion" for a booking officer.
-//
-// Behavior notes:
-//   - Kiosk auto-locks 90s after the "Submitted" screen appears, and on any
-//     idle >5min (any input resets the timer).
-//   - Charge library is pulled from Jail's public GET /api/public/charge-library
-//     with a fallback to a small built-in list if the fetch fails so the kiosk
-//     is never blocked at intake.
-//   - No secrets are stored in the browser. The shared kiosk credential lives
-//     in the shipped bundle (it's a public-facing intake terminal — real auth
-//     is enforced downstream when a booking officer accepts the submission).
-// ─────────────────────────────────────────────────────────────────────────────
-
-// Config — swap in per-deploy via a build step later. Baked as literals now
-// so the kiosk works with a single static-file deploy.
-//
-// Auth model: the kiosk is a demo terminal in the sally-port. It gates on
-// the shared password only; the username field is captured for the audit
-// trail (which officer signed in) but doesn't have to match a specific
-// value. Real identity is enforced downstream at Jail when a booking
-// officer accepts the submission. If we required a magic username here
-// too, officers who don't have the login hint stare at "Incorrect user
-// or password" forever — which is exactly the "Welcome1! doesn't work"
-// bug reported against the demo.
-const KIOSK_USER = 'arrest';   // accepted, plus any non-empty value
-const KIOSK_PASS = 'Welcome1!';
-const JAIL_API_BASE = 'https://jail.cornerstonetech.online/api';
+// Cornerstone Kiosk — server-validated shared station access.
+// The entered operator label is self-reported; Jail staff complete booking.
+// Passwords are never embedded here and station tokens stay in memory.
+const JAIL_API_BASE = window.CSKioskConfig?.apiBase || 'https://jail.cornerstonetech.online/api';
+let stationToken='',stationEpoch=0,resumeArrival=false,resumeOperator='';
 const IDLE_LOCK_MS = 5 * 60 * 1000;
 const POST_SUBMIT_LOCK_MS = 90 * 1000;
 
@@ -39,6 +11,7 @@ let wiz = { step: 0, charges: [] };
 let chargeLibrary = null;
 let chargeLibraryLoading = null;
 let chargeLibraryChecked=0,chargeLibraryError='',chargeSearchSequence=0,chargeSearchResults=[];
+let chargeCatalogState='',chargeCatalogRevision=null;
 let idleTimer = null;
 let postSubmitTimer = null;
 
@@ -55,41 +28,48 @@ setInterval(tickClock, 15 * 1000);
 tickClock();
 
 // ─── Login / lock ────────────────────────────────────────────────────────────
-function kioskLogin(e) {
+async function stationRequest(action,fields={}){
+  const token=fields.token||stationToken,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+  try{
+    const response=await fetch(JAIL_API_BASE+'/public/kiosk-session',{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({...fields,action,...(action==='login'?{}:{token})}),signal:controller.signal}),body=await response.json();
+    if(!response.ok)throw Object.assign(Error(body.error||'Station access is unavailable. Retry.'),{status:response.status});
+    if(!['login','logout'].includes(action)&&token!==stationToken)throw Error('The station session changed. Retry with the current session.');return body;
+  }finally{clearTimeout(timer);}
+}
+async function kioskLogin(e) {
   e.preventDefault();
   const user = (document.getElementById('user').value || '').trim();
   const pw = document.getElementById('pw').value || '';
   const errEl = document.getElementById('loginErr');
-  // Password gate only — the username is recorded for the audit trail
-  // but is not checked against a magic value. Any non-empty username
-  // paired with the shared kiosk password unlocks the terminal.
   if (!user) {
     errEl.textContent = 'Enter your name or badge to unlock the kiosk.';
     errEl.style.display = 'block';
     return false;
   }
-  if (pw !== KIOSK_PASS) {
-    errEl.textContent = 'Incorrect password. Ask the on-duty booking officer for the kiosk password.';
-    errEl.style.display = 'block';
-    return false;
-  }
-  // Stash the signed-in identifier so the submitted arrival can carry
-  // it forward as who-signed-in-at-the-kiosk.
-  try { window._kioskSessionUser = user; } catch(_){}
-  errEl.style.display = 'none';
-  document.getElementById('user').value = '';
-  document.getElementById('pw').value = '';
-  document.getElementById('lock').style.display = 'none';
-  document.getElementById('app').style.display = 'flex';
-  resetWizard();
-  armIdleTimer();
-  loadChargeLibrary();
-  _initAgencyDatalist();
-  _wireArrestLocAutocomplete();
+  if(resumeArrival&&resumeOperator&&user!==resumeOperator){errEl.textContent='Use the same operator label to resume this arrival, or discard it to start another.';errEl.style.display='block';return false;}
+  const button=document.querySelector('#loginForm button[type="submit"]'),epoch=++stationEpoch;
+  button.disabled=true;button.textContent='Unlocking station…';errEl.style.display='none';
+  try{
+    const result=await stationRequest('login',{operator:user,password:pw});
+    if(epoch!==stationEpoch){stationRequest('logout',{token:result.token}).catch(()=>{});return false;}
+    if(!result.token||!result.expiresAt)throw Error('Jail did not confirm the station session. Retry.');
+    stationToken=result.token;window._kioskSessionUser=result.operator;
+    document.getElementById('user').value='';document.getElementById('lock').style.display='none';document.getElementById('app').style.display='flex';
+    if(!resumeArrival)resetWizard();resumeArrival=false;resumeOperator='';document.getElementById('discardHeldArrival').hidden=true;
+    armIdleTimer();loadChargeLibrary();_initAgencyDatalist();_wireArrestLocAutocomplete();
+  }catch(error){if(epoch===stationEpoch){errEl.textContent=error.name==='AbortError'?'Station sign-in timed out. Retry; any held arrival is still here.':error.message;errEl.style.display='block';}}
+  finally{document.getElementById('pw').value='';if(epoch===stationEpoch){button.disabled=false;button.textContent='Unlock Kiosk';}}
   return false;
 }
 
 function kioskLogout() {
+  const token=stationToken;stationToken='';stationEpoch++;resumeArrival=false;resumeOperator='';
+  window._kioskSessionUser='';chargeLibrary=null;chargeLibraryLoading=null;chargeLibraryChecked=0;chargeLibraryError='';chargeSearchSequence++;
+  chargeCatalogState='';chargeCatalogRevision=null;
+  document.getElementById('pw').value='';document.getElementById('user').value='';
+  document.getElementById('discardHeldArrival').hidden=true;
+  const button=document.querySelector('#loginForm button[type="submit"]');button.disabled=false;button.textContent='Unlock Kiosk';
+  if(token)stationRequest('logout',{token}).catch(()=>{});
   clearTimeout(idleTimer);
   clearTimeout(postSubmitTimer);
   document.getElementById('app').style.display = 'none';
@@ -97,6 +77,16 @@ function kioskLogout() {
   document.getElementById('user').focus();
   resetWizard();
 }
+function resumeStationLogin(){
+  clearTimeout(idleTimer);clearTimeout(postSubmitTimer);stationToken='';stationEpoch++;resumeArrival=true;resumeOperator=window._kioskSessionUser||'';
+  chargeLibrary=null;chargeLibraryLoading=null;chargeLibraryChecked=0;chargeSearchSequence++;
+  chargeCatalogState='';chargeCatalogRevision=null;
+  document.getElementById('app').style.display='none';document.getElementById('lock').style.display='flex';document.getElementById('user').value=resumeOperator;
+  const error=document.getElementById('loginErr');error.textContent='Your station session ended. Unlock again to resume this arrival; its entries are still held on this screen.';error.style.display='block';document.getElementById('discardHeldArrival').hidden=false;
+  const submit=document.getElementById('submitBtn');submit.disabled=false;submit.textContent='Submit to Booking';
+}
+function discardHeldArrival(){if(window.confirm('Discard this unfinished arrival and start another?'))kioskLogout();}
+window.discardHeldArrival=discardHeldArrival;
 // Restart — same signed-in session, wipe the wizard and jump back to
 // step 1 for another arrival. Used from the post-submit screen so an
 // officer doing back-to-back intakes never has to unlock again.
@@ -196,15 +186,14 @@ function wizPrev() {
 async function loadChargeLibrary() {
   if(chargeLibraryLoading)return chargeLibraryLoading;
   if(chargeLibraryChecked&&Date.now()-chargeLibraryChecked<5000)return;
-  chargeLibraryLoading=(async()=>{
+  const session=stationToken;
+  const pending=(async()=>{
     try{
-      const res=await fetch(JAIL_API_BASE+'/public/charge-library?meta=1',{cache:'no-store',headers:{Accept:'application/json'}});
-      if(!res.ok)throw Error('Charge codes are unavailable. Retry when the connection is restored.');
-      const data=await res.json();if(!data||!Array.isArray(data.rows))throw Error('Charge catalog needs a server update.');
-      chargeLibrary=data.rows.filter(r=>!r.disabled);chargeLibraryChecked=Date.now();
+      const data=await stationRequest('charges',{state:chargeLibrary===null?'':chargeCatalogState,revision:chargeLibrary===null?null:chargeCatalogRevision});if(session!==stationToken)return;if(!data||!data.unchanged&&!Array.isArray(data.rows))throw Error('Charge catalog needs a server update.');
+      if(!data.unchanged)chargeLibrary=data.rows.filter(r=>!r.disabled);chargeCatalogState=data.state||'';chargeCatalogRevision=data.catalogs?.[data.state]?.revision||null;chargeLibraryChecked=Date.now();
       chargeLibraryError=!data.state?'Ask the booking officer to select the agency state in Facility Settings.':!chargeLibrary.length?'No charge codes are configured for '+data.state+'. Ask the booking officer to update the catalog.':'';
-    }catch(e){chargeLibrary=[];chargeLibraryError=e.message;chargeLibraryChecked=0;}
-  })();try{await chargeLibraryLoading;}finally{chargeLibraryLoading=null;}
+    }catch(e){if(session!==stationToken)return;chargeLibrary=[];chargeLibraryError=e.message;chargeLibraryChecked=0;chargeCatalogState='';chargeCatalogRevision=null;}
+  })();chargeLibraryLoading=pending;try{await pending;}finally{if(chargeLibraryLoading===pending)chargeLibraryLoading=null;}
 }
 async function onChargeSearch() {
   const sequence=++chargeSearchSequence;
@@ -370,6 +359,7 @@ async function submitIntake() {
   // Retain the entered station/operator label separately from the arresting
   // officer on the form. Shared station access does not verify this identity.
   try { if (window._kioskSessionUser) payload.kioskSessionUser = window._kioskSessionUser; } catch(_){}
+  payload.kioskSessionToken=stationToken;
   submitBtn.disabled = true;
   submitBtn.textContent = 'Submitting…';
   const controller = new AbortController();
@@ -389,6 +379,7 @@ async function submitIntake() {
       signal: controller.signal,
     });
     if (!res.ok) {
+      if(res.status===401){resumeStationLogin();throw new Error('Unlock the station again to resume this arrival. Your entries have been retained.');}
       if (res.status === 409) throw new Error('This arrival is already in Jail with different details. Ask booking staff to check it before sending another arrival.');
       throw new Error('Booking could not accept this arrival (HTTP ' + res.status + '). Review the details and retry.');
     }
