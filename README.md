@@ -38,6 +38,17 @@ The client uses `window.CSKioskConfig.apiBase` when provided, otherwise the demo
 
 ## State charge catalog and submission
 
+The catalog adapter requests selected-state metadata first. Large immutable
+revisions use bounded station-session searches fenced to that state and revision;
+the complete catalog is not downloaded at unlock. Older Jail responses containing
+full small-catalog rows remain supported. PACC/MCL identifiers, source versions
+and effective/expiry dates are visible before selection and retained as selection
+provenance. A shared display code never collapses distinct PACC identities.
+
+Deploy Jail's compatible paging API first. Do not activate a large imported
+revision until both deployments and station searches are verified. This release
+does not import source data or change any active catalog pointer.
+
 Unlock, catalog access and logout use `POST /api/public/kiosk-session`. The selected-state catalog reuses its revision to avoid repeatedly downloading unchanged rows. There is no hard-coded substitute catalog: unavailable configuration is visible and staff can retry.
 
 Each arrival POST to `/api/public/kiosk-arrests` carries the server-validated station token and stable submission ID. Server provenance overrides any forged operator label. A duplicate retry cannot overwrite changed data. Expired sessions retain the held arrival while the same operator unlocks again, or they can explicitly discard it. Staff reads/claim/complete remain protected by real Jail permissions.
