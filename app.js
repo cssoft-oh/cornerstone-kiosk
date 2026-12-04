@@ -10,7 +10,7 @@ const POST_SUBMIT_LOCK_MS = 90 * 1000;
 let wiz = { step: 0, charges: [] };
 let chargeLibrary = null;
 let chargeLibraryLoading = null;
-let chargeLibraryChecked=0,chargeLibraryError='',chargeSearchSequence=0,chargeSearchResults=[],chargeCatalogPaged=false;
+let chargeLibraryChecked=0,chargeLibraryError='',chargeSearchSequence=0,chargeSearchResults=[],chargeCatalogPaged=false,chargeSearchDelay=null;
 let chargeCatalogState='',chargeCatalogRevision=null;
 let idleTimer = null;
 let postSubmitTimer = null;
@@ -64,7 +64,7 @@ async function kioskLogin(e) {
 
 function kioskLogout() {
   const token=stationToken;stationToken='';stationEpoch++;resumeArrival=false;resumeOperator='';
-  window._kioskSessionUser='';chargeLibrary=null;chargeLibraryLoading=null;chargeLibraryChecked=0;chargeLibraryError='';chargeCatalogPaged=false;chargeSearchSequence++;
+  window._kioskSessionUser='';chargeLibrary=null;chargeLibraryLoading=null;chargeLibraryChecked=0;chargeLibraryError='';chargeCatalogPaged=false;cancelChargeSearchDelay();chargeSearchSequence++;
   chargeCatalogState='';chargeCatalogRevision=null;
   document.getElementById('pw').value='';document.getElementById('user').value='';
   document.getElementById('discardHeldArrival').hidden=true;
@@ -79,7 +79,7 @@ function kioskLogout() {
 }
 function resumeStationLogin(){
   clearTimeout(idleTimer);clearTimeout(postSubmitTimer);stationToken='';stationEpoch++;resumeArrival=true;resumeOperator=window._kioskSessionUser||'';
-  chargeLibrary=null;chargeLibraryLoading=null;chargeLibraryChecked=0;chargeCatalogPaged=false;chargeSearchSequence++;
+  chargeLibrary=null;chargeLibraryLoading=null;chargeLibraryChecked=0;chargeCatalogPaged=false;cancelChargeSearchDelay();chargeSearchSequence++;
   chargeCatalogState='';chargeCatalogRevision=null;
   document.getElementById('app').style.display='none';document.getElementById('lock').style.display='flex';document.getElementById('user').value=resumeOperator;
   const error=document.getElementById('loginErr');error.textContent='Your station session ended. Unlock again to resume this arrival; its entries are still held on this screen.';error.style.display='block';document.getElementById('discardHeldArrival').hidden=false;
@@ -109,6 +109,7 @@ function armIdleTimer() {
 
 // ─── Wizard ──────────────────────────────────────────────────────────────────
 function resetWizard() {
+  cancelChargeSearchDelay();chargeSearchSequence++;chargeSearchResults=[];
   wiz = { step: 0, charges: [] };
   ['last','first','middle','dob','sex','ssn','agency','officerLast','officerFirst','badge','arrestTime','arrestLoc','arrestLocDetails','chargeSearch','notes'].forEach(id => {
     const el = document.getElementById(id);
@@ -129,6 +130,7 @@ function resetWizard() {
 }
 
 function showStep(n) {
+  if(n!==2){cancelChargeSearchDelay();chargeSearchSequence++;}
   wiz.step = n;
   [0,1,2,3].forEach(i => {
     const p = document.getElementById('wizStep' + i);
@@ -192,6 +194,7 @@ async function loadChargeLibrary() {
       let data=await stationRequest('charges',{metadataOnly:true,state:chargeLibrary===null?'':chargeCatalogState,revision:chargeLibrary===null?null:chargeCatalogRevision});if(session!==stationToken)return;
       if(!data||typeof data.state!=='string')throw Error('Charge catalog needs a server update.');
       const revision=data.catalogs?.[data.state]?.revision||null,paged=data.catalogs?.[data.state]?.storage==='chunks';
+      if(data.state!==chargeCatalogState||revision!==chargeCatalogRevision)cancelChargeSearchDelay();
       if(paged){chargeLibrary=[];chargeCatalogPaged=true;}
       else if(!data.unchanged){
         if(!Array.isArray(data.rows)&&(!chargeLibrary||revision!==chargeCatalogRevision||data.state!==chargeCatalogState)){data=await stationRequest('charges',{});if(session!==stationToken)return;}
@@ -203,7 +206,10 @@ async function loadChargeLibrary() {
     }catch(e){if(session!==stationToken)return;chargeLibrary=[];chargeCatalogPaged=false;chargeLibraryError=e.message;chargeLibraryChecked=0;chargeCatalogState='';chargeCatalogRevision=null;}
   })();chargeLibraryLoading=pending;try{await pending;}finally{if(chargeLibraryLoading===pending)chargeLibraryLoading=null;}
 }
+function cancelChargeSearchDelay(){if(typeof chargeSearchDelay==='undefined'||!chargeSearchDelay)return;const waiting=chargeSearchDelay;chargeSearchDelay=null;clearTimeout(waiting.timer);waiting.resolve(false);}
+function waitChargeSearch(session,sequence,state,revision,input){cancelChargeSearchDelay();return new Promise(resolve=>{const timer=setTimeout(()=>{chargeSearchDelay=null;resolve(session===stationToken&&sequence===chargeSearchSequence&&state===chargeCatalogState&&revision===chargeCatalogRevision&&document.getElementById('chargeSearch')===input);},150);chargeSearchDelay={timer,resolve};});}
 async function onChargeSearch() {
+  cancelChargeSearchDelay();
   const sequence=++chargeSearchSequence,session=stationToken;
   const input=document.getElementById('chargeSearch'),results=document.getElementById('chargeResults');
   chargeSearchResults=[];
@@ -212,6 +218,7 @@ async function onChargeSearch() {
   if(chargeLibraryError){results.classList.add('show');results.textContent=chargeLibraryError;return;}
   if(chargeCatalogPaged){
     const state=chargeCatalogState,revision=chargeCatalogRevision,q=input.value.trim();results.classList.add('show');results.textContent='Checking selected agency charge codes…';
+    if(!await waitChargeSearch(session,sequence,state,revision,input))return;
     try{const page=await stationRequest('charges',{page:true,state,revision,q,classSearch:true,limit:30});if(sequence!==chargeSearchSequence||session!==stationToken||document.getElementById('chargeSearch')!==input)return;if(page.state!==state||page.catalogs?.[state]?.revision!==revision||state!==chargeCatalogState||revision!==chargeCatalogRevision)throw Error('The agency charge catalog changed. Search again.');onChargeSearchReady(page.rows||[]);}
     catch(e){if(sequence===chargeSearchSequence&&session===stationToken){results.textContent=e.message;chargeLibraryChecked=0;}}
     return;

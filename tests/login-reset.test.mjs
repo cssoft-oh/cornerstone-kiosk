@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const source=fs.readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const block=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+const cancelSource=block('function cancelChargeSearchDelay()','function waitChargeSearch(');
 function elements(){const nodes=new Map();return{id:id=>{if(!nodes.has(id))nodes.set(id,{value:'',checked:false,style:{},disabled:false,textContent:''});return nodes.get(id);}};}
 test('starting another arrival clears the previous person’s no-SSN decision and restores the required input',()=>{
- const el=elements(),context={window:{},document:{getElementById:el.id},renderChargeList(){},showStep(){},wiz:{step:3,charges:[{id:'previous'}]}};
- vm.runInNewContext(block('function resetWizard()','function showStep(')+block('function onNoSsnToggle(e)','window.onNoSsnToggle'),context);
+ const el=elements(),context={window:{},document:{getElementById:el.id},clearTimeout(){},chargeSearchSequence:0,chargeSearchResults:[],renderChargeList(){},showStep(){},wiz:{step:3,charges:[{id:'previous'}]}};
+ vm.runInNewContext(cancelSource+block('function resetWizard()','function showStep(')+block('function onNoSsnToggle(e)','window.onNoSsnToggle'),context);
  el.id('noSsn').checked=true;el.id('ssn').disabled=true;el.id('ssnLabelTag').textContent='(optional)';el.id('first').value='Previous person';
  context.resetWizard();assert.equal(el.id('noSsn').checked,false);assert.equal(el.id('ssn').disabled,false);assert.equal(el.id('ssnLabelTag').textContent,'*');assert.equal(el.id('first').value,'');assert.equal(context.wiz.step,0);assert.equal(context.wiz.charges.length,0);
 });
@@ -19,5 +20,5 @@ test('arresting officers unlock only after the server confirms a shared station 
 });
 test('reauthentication retains the arrival and restores its submit control without resetting the person',()=>{
  const el=elements(),wiz={step:3,charges:[{code:'SYNTHETIC'}],submissionId:'held-reference'},context={window:{_kioskSessionUser:'Badge 42'},document:{getElementById:el.id},clearTimeout(){},idleTimer:null,postSubmitTimer:null,stationToken:'expired',stationEpoch:1,resumeArrival:false,resumeOperator:'',chargeLibrary:[],chargeLibraryLoading:null,chargeLibraryChecked:0,chargeCatalogState:'MI',chargeCatalogRevision:'v1',chargeSearchSequence:0,wiz};
- el.id('first').value='Held synthetic person';el.id('submitBtn').disabled=true;vm.runInNewContext(block('function resumeStationLogin()','function discardHeldArrival()'),context);context.resumeStationLogin();assert.equal(context.wiz,wiz);assert.equal(el.id('first').value,'Held synthetic person');assert.equal(el.id('submitBtn').disabled,false);assert.equal(context.resumeArrival,true);assert.equal(context.stationToken,'');assert.equal(el.id('user').value,'Badge 42');assert.equal(el.id('discardHeldArrival').hidden,false);
+ el.id('first').value='Held synthetic person';el.id('submitBtn').disabled=true;vm.runInNewContext(cancelSource+block('function resumeStationLogin()','function discardHeldArrival()'),context);context.resumeStationLogin();assert.equal(context.wiz,wiz);assert.equal(el.id('first').value,'Held synthetic person');assert.equal(el.id('submitBtn').disabled,false);assert.equal(context.resumeArrival,true);assert.equal(context.stationToken,'');assert.equal(el.id('user').value,'Badge 42');assert.equal(el.id('discardHeldArrival').hidden,false);
 });
